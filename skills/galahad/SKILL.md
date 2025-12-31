@@ -22,6 +22,7 @@ When working in a codebase that doesn't meet these standards:
 - **Don't make things worse**: No new type escapes, no new skipped tests
 - **Opportunistically improve**: Clean up what you touch
 - **Don't block the user's goal**: Pragmatic progress beats ideological purity
+- **Use code ratchets to improve over time**: Use the "code-ratchets" skill to improve patterns over time
 
 ### Discovering project standards
 
