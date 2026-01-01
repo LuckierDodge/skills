@@ -7,11 +7,13 @@ Usage:
     python scripts/ratchet.py           # Run all ratchets
     python scripts/ratchet.py --init    # Print current counts for initialization
 """
+
 import argparse
-import subprocess
+import re
 import sys
 from pathlib import Path
 
+from rich import print
 
 # ============================================================
 # RATCHET CONFIGURATION - Edit counts here as patterns decrease
@@ -31,46 +33,46 @@ RATCHETS = {
         "exclude_dirs": [".git", "node_modules", "__pycache__", ".venv", "venv"],
         "reason": "Fix type errors instead of ignoring them",
     },
-    # Add more ratchets here:
-    # "Any types": {
-    #     "pattern": r": Any[,\)\]]",
-    #     "expected": 0,
-    #     "glob": "*.py",
-    #     "exclude_dirs": [".git", "node_modules", "__pycache__"],
-    #     "reason": "Use specific types instead of Any",
-    # },
+    # Add more ratchets here
 }
 
 
-def count_pattern(pattern: str, glob: str, exclude_dirs: list[str]) -> tuple[int, list[str]]:
+def count_pattern(
+    pattern: str, glob: str, exclude_dirs: list[str]
+) -> tuple[int, list[str]]:
     """
-    Count pattern occurrences using grep.
+    Count pattern occurrences using native Python.
     Returns (count, list of matching files with counts).
     """
-    exclude_args = []
-    for d in exclude_dirs:
-        exclude_args.extend(["--exclude-dir", d])
-
     try:
-        result = subprocess.run(
-            ["grep", "-r", "-E", "--include", glob, *exclude_args, "-c", pattern, "."],
-            capture_output=True,
-            text=True,
-        )
+        regex = re.compile(pattern)
         matches = []
         total = 0
-        for line in result.stdout.strip().split("\n"):
-            if line and ":" in line:
-                parts = line.rsplit(":", 1)
-                if len(parts) == 2:
-                    filepath, count_str = parts
-                    count = int(count_str)
+        exclude_set = set(exclude_dirs)
+
+        for path in Path().rglob(glob):
+            # Skip if any parent directory is in exclude list
+            if any(part in exclude_set for part in path.parts):
+                continue
+
+            # Skip if not a file
+            if not path.is_file():
+                continue
+
+            try:
+                with Path.open(path, encoding="utf-8", errors="ignore") as f:
+                    content = f.read()
+                    count = len(regex.findall(content))
                     if count > 0:
-                        matches.append(f"  {filepath}: {count}")
+                        matches.append(f"  {path}: {count}")
                         total += count
+            except (OSError, UnicodeDecodeError):
+                # Skip files that can't be read
+                continue
+
         return total, matches
-    except FileNotFoundError:
-        print("Error: grep not found. Please install grep.", file=sys.stderr)
+    except re.error as e:
+        print(f"Error: Invalid regex pattern '{pattern}': {e}", file=sys.stderr)
         sys.exit(1)
     except Exception as e:
         print(f"Error counting pattern: {e}", file=sys.stderr)
@@ -105,7 +107,7 @@ def run_ratchets(verbose: bool = False) -> int:
         elif actual < expected:
             print(f"🎉 RATCHET DOWN: {name}")
             print(f"   Expected {expected}, found {actual} (-{expected - actual})")
-            print(f"   Great progress! Update expected count in ratchet.py:")
+            print("   Great progress! Update expected count in ratchet.py:")
             print(f'   "expected": {actual},')
             print()
             failed = True  # Still fail to prompt the update
@@ -133,13 +135,16 @@ def init_counts() -> None:
         print(f'    "reason": "{config["reason"]}",')
         print("},")
         if matches:
-            print(f"  # Found in: {', '.join(m.split(':')[0].strip() for m in matches[:5])}")
+            print(
+                f"  # Found in: {', '.join(m.split(':')[0].strip() for m in matches[:5])}"
+            )
             if len(matches) > 5:
                 print(f"  # ... and {len(matches) - 5} more files")
         print()
 
 
 def main() -> int:
+    """Runs the code ratchets based on command-line arguments."""
     parser = argparse.ArgumentParser(
         description="Code ratchet: prevent proliferation of deprecated patterns"
     )
@@ -149,7 +154,8 @@ def main() -> int:
         help="Print current counts to help initialize ratchet configuration",
     )
     parser.add_argument(
-        "-v", "--verbose",
+        "-v",
+        "--verbose",
         action="store_true",
         help="Show files containing matches when ratchet fails",
     )
